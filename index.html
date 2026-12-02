@@ -55,10 +55,15 @@ h1{font-size:28px}h2{font-size:23px}
 .cam{position:relative;width:100%;border-radius:22px;overflow:hidden;background:#1b1410;aspect-ratio:3/4;max-height:calc(100dvh - 250px);margin:0 auto}
 .cam video,.cam img.prev{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .cam .contour{position:absolute;inset:6% 10%;width:80%;height:88%;pointer-events:none}
-.cam .warn{position:absolute;left:12px;right:12px;top:12px;background:rgba(239,105,94,.95);color:#fff;font-size:14px;font-weight:600;text-align:center;border-radius:12px;padding:8px 10px;display:none}
+.cam .warn{position:absolute;left:50%;top:12px;transform:translateX(-50%);background:rgba(0,0,0,.55);color:#fff;font-size:14px;font-weight:600;text-align:center;border-radius:99px;padding:7px 14px;display:none;white-space:nowrap}
 .cam .warn.on{display:block}
 .cam .hint{position:absolute;left:12px;right:12px;bottom:12px;background:rgba(0,0,0,.45);color:#fff;font-size:13px;text-align:center;border-radius:12px;padding:8px 10px;line-height:1.3}
 .cam.photo .contour,.cam.photo .hint,.cam.photo .warn{display:none}.cam.photo img.prev{object-fit:contain;background:#1b1410}
+.torch{position:absolute;top:12px;right:12px;width:46px;height:46px;border-radius:50%;border:0;background:rgba(0,0,0,.5);color:#fff;display:none;align-items:center;justify-content:center;cursor:pointer;padding:0;z-index:2}
+.torch.on{display:flex}.torch svg{width:24px;height:24px}
+.torch.lit{background:#fff;color:#352512}
+.torch.pulse{animation:tp 1.2s ease-in-out infinite}
+@keyframes tp{0%,100%{box-shadow:0 0 0 0 rgba(255,225,65,.9)}50%{box-shadow:0 0 0 10px rgba(255,225,65,0)}}
 .cam .busy{position:absolute;inset:0;background:rgba(27,20,16,.6);color:#fff;display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;font-size:15px}
 .cam .busy.on{display:flex}
 .spin{width:38px;height:38px;border-radius:50%;border:4px solid rgba(255,255,255,.25);border-top-color:#fff;animation:sp 1s linear infinite}
@@ -196,7 +201,8 @@ input[type=file]{display:none}
       <video id="video" playsinline muted autoplay></video>
       <img class="prev" id="prev" alt="" hidden>
       <svg class="contour" viewBox="20 70 210 330" preserveAspectRatio="xMidYMid meet" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M100 392 C96 350 84 318 66 290 L34 236 C26 222 40 208 54 220 L88 262 L88 122 C88 102 116 102 116 122 L117 196 L122 196 L122 98 C122 76 152 76 152 98 L153 194 L158 194 L158 112 C158 92 186 92 186 112 L187 200 L192 202 L192 150 C192 132 216 132 216 150 L216 230 C222 280 216 340 206 392" fill="none" stroke="#fff" stroke-width="3" stroke-dasharray="10 8" stroke-linejoin="round" opacity=".9"/></svg>
-      <div class="warn" id="camDark">Слишком темно — добавь света</div>
+      <div class="warn" id="camDark">Темно? Включи фонарик</div>
+      <button class="torch" id="torch" type="button" aria-label="Фонарик" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 2h10v4l-3 4v11a1 1 0 0 1-1 1h-2a1 1 0 0 1-1-1V10L7 6z"/><path d="M7 6h10"/><path d="M12 13v2"/></svg></button>
       <div class="hint" id="camHint">Помести левую ладонь в контур, пальцы врозь</div>
       <div class="busy" id="busy"><div class="spin"></div><span id="busyTxt">Проверяем фото…</span></div>
     </div>
@@ -298,10 +304,35 @@ async function openCam(){
     if(ORDER[cur]!=="cam"){ stopCam(); return; }
     video.srcObject=stream; await video.play().catch(()=>{});
     $("#camBox").style.display=""; $("#nocam").classList.remove("on"); $("#shot").style.display="";
-    darkTimer=setInterval(()=>{ if(video.videoWidth){ const b=brightness(video,video.videoWidth,video.videoHeight); $("#camDark").classList.toggle("on",b<50);} },600);
+    setupTorch(stream);
+    darkTimer=setInterval(()=>{ if(video.videoWidth){ const b=brightness(video,video.videoWidth,video.videoHeight); const dk=b<50;
+      // no torch (iPhone etc.): short plaque only while dark; torch supported: pulse the button instead
+      $("#camDark").classList.toggle("on",dk&&!torchOk);
+      $("#torch").classList.toggle("pulse",dk&&torchOk&&!torchOn); } },600);
   }catch(e){ camFail(e&&e.name==="NotAllowedError"?"Доступ к камере запрещён. Загрузи фото левой ладони из галереи.":"Не удалось включить камеру. Загрузи фото левой ладони из галереи."); }
 }
-function stopCam(){ if(darkTimer){clearInterval(darkTimer);darkTimer=null;} if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;} video.srcObject=null; }
+/* torch: Android Chrome only, shown only when the track reports torch support */
+let torchOk=false, torchOn=false, torchTrack=null;
+function hideTorch(){ torchOk=false; torchOn=false; const b=$("#torch"); b.classList.remove("on","lit","pulse"); b.setAttribute("aria-pressed","false"); $("#camBox").classList.remove("has-torch"); }
+function checkTorch(){
+  try{
+    const tr=torchTrack; const caps=tr&&tr.getCapabilities?tr.getCapabilities():null;
+    if(caps&&caps.torch===true){ torchOk=true; $("#torch").classList.add("on"); $("#camBox").classList.add("has-torch"); }
+  }catch(e){ hideTorch(); }
+}
+function setupTorch(s){
+  hideTorch(); torchTrack=s&&s.getVideoTracks?s.getVideoTracks()[0]:null; if(!torchTrack) return;
+  const run=()=>{ checkTorch(); setTimeout(()=>{ if(stream===s) checkTorch(); },500); };
+  if(video.readyState>=1) run(); else video.addEventListener("loadedmetadata",run,{once:true});
+}
+$("#torch").onclick=async()=>{
+  if(!torchOk||!torchTrack) return;
+  const want=!torchOn;
+  try{ await torchTrack.applyConstraints({advanced:[{torch:want}]}); torchOn=want;
+    const b=$("#torch"); b.classList.toggle("lit",torchOn); b.classList.remove("pulse"); b.setAttribute("aria-pressed",String(torchOn));
+  }catch(e){ hideTorch(); }
+};
+function stopCam(){ if(torchOn&&torchTrack){ try{torchTrack.applyConstraints({advanced:[{torch:false}]}).catch(()=>{});}catch(e){} } hideTorch(); torchTrack=null; if(darkTimer){clearInterval(darkTimer);darkTimer=null;} if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;} video.srcObject=null; }
 
 const sampleCv=document.createElement("canvas");
 function brightness(src,w,h){
