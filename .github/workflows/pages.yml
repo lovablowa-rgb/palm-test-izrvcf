@@ -1,0 +1,46 @@
+name: Deploy Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare site
+        run: |
+          set -euo pipefail
+          mkdir -p _site/assets/wasm
+          cp index.html _site/
+          cp .nojekyll _site/
+          cp assets/vision_bundle.mjs _site/assets/
+          cp assets/wasm/vision_wasm_internal.js _site/assets/wasm/
+          cat assets/hand_landmarker.task.b64.part{1,2,3,4,5,6} | base64 -d > _site/assets/hand_landmarker.task
+          cat assets/wasm/vision_wasm_internal.wasm.b64.part{1,2,3,4,5,6,7,8,9,10} | base64 -d > _site/assets/wasm/vision_wasm_internal.wasm
+          test "$(sha256sum _site/assets/hand_landmarker.task | awk '{print $1}')" = "fbc2a30080c3c557093b5ddfc334698132eb341044ccee322ccf8bcf3607cde1"
+          test "$(sha256sum _site/assets/wasm/vision_wasm_internal.wasm | awk '{print $1}')" = "225bc06c0f51a9cf31fea0e9e0b0243e9e01fb5ef332cc1a7fa6656dbdfdaabf"
+          ls -la _site _site/assets _site/assets/wasm
+      - name: Enable Pages if needed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/pages" -f build_type=workflow >/dev/null 2>&1 \
+            || gh api -X PUT "repos/${GITHUB_REPOSITORY}/pages" -f build_type=workflow >/dev/null 2>&1 \
+            || true
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4
